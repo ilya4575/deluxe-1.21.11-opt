@@ -1,4 +1,4 @@
-name: Build Deluxe
+name: Build Deluxe LTW
 
 on:
   push:
@@ -16,21 +16,59 @@ jobs:
 
       - name: Download source snapshot
         run: |
-          curl -L -o src.tar.gz \
+          curl -L --fail -o src.tar.gz \
             "https://github.com/ilya4575/deluxe-1.21.11-opt/releases/download/src-v1/srcrepo.tar.gz"
-          ls -la src.tar.gz
-          tar -xzf src.tar.gz
-          # архив содержит папку ghrepo/ — переносим её содержимое в корень
-          if [ -d ghrepo ]; then
-            shopt -s dotglob
-            mv ghrepo/* .
-            rmdir ghrepo
+          mkdir -p src
+          tar -xzf src.tar.gz -C src
+          if [ -d src/ghrepo ]; then
+            cp -a src/ghrepo/. src/
+            rm -rf src/ghrepo
           fi
-          ls -la
           echo "--- java files ---"
-          find src -name '*.java' | wc -l
-          echo "--- Deluxe-Opt markers ---"
-          grep -rl "Deluxe-Opt" src/main/java/client/ | wc -l
+          find src/src -name '*.java' | wc -l
+          echo "--- original mixins ---"
+          grep -c '"' src/src/main/resources/deluxe.mixins.json
+
+      - name: Apply LTW patch
+        working-directory: src
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+
+          def replace(path, old, new):
+              p = Path(path)
+              text = p.read_text(encoding="utf-8")
+              if old not in text:
+                  raise SystemExit(f"PATCH ANCHOR MISSING in {path}: {old[:70]!r}")
+              p.write_text(text.replace(old, new, 1), encoding="utf-8")
+              print("patched:", path)
+
+          replace(
+              "src/main/java/client/render/FrameLibrary.java",
+              "field9671 / Math.max(this.operation3225(), 30)",
+              "field9671 / Math.max(this.operation3225(), 60)",
+          )
+
+          for name in ("SmoothFeature.java", "TotemGhost.java"):
+              replace(
+                  f"src/main/java/client/modules/render/{name}",
+                  "        this.setEnabledSilently(true);\n",
+                  "        // Deluxe-Opt-LTW: hidden module stays off\n",
+              )
+
+          mixins = Path("src/main/resources/deluxe.mixins.json")
+          data = json.loads(mixins.read_text(encoding="utf-8"))
+          for entry in ("GuiRendererMixin", "MinecraftClientMixin5"):
+              if entry in data["client"]:
+                  data["client"].remove(entry)
+          mixins.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          print("patched: src/main/resources/deluxe.mixins.json")
+
+          check = json.loads(mixins.read_text(encoding="utf-8"))
+          assert "GuiRendererMixin" not in check["client"]
+          assert "MinecraftClientMixin5" not in check["client"]
+          PY
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -44,24 +82,30 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('src/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: Fix wrapper permissions
+      - name: Make gradlew executable
+        working-directory: src
         run: chmod +x ./gradlew
 
       - name: Build
+        working-directory: src
         run: ./gradlew build --no-daemon --stacktrace
 
-      - name: List artifacts
+      - name: Verify patched sources
         if: always()
-        run: ls -la build/libs || true
+        working-directory: src
+        run: |
+          grep -n "Math.max(this.operation3225()" src/main/java/client/render/FrameLibrary.java || true
+          grep -n "GuiRendererMixin\|MinecraftClientMixin5" src/main/resources/deluxe.mixins.json || true
+          ls -la build/libs || true
 
       - name: Upload jar
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: deluxe-jar
-          path: build/libs/*.jar
+          name: deluxe-ltw-jar
+          path: src/build/libs/*.jar
           if-no-files-found: error
           retention-days: 14
