@@ -1,0 +1,42 @@
+plugins {
+    id 'fabric-loom' version '1.13.6'
+}
+
+version = '1.0.0'
+group = 'client.deluxe'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings "net.fabricmc:yarn:${yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+    compileOnly 'org.projectlombok:lombok:1.18.42'
+    implementation fileTree(dir: 'libs', include: ['*.jar'])
+}
+
+loom {
+    runs {
+        client {
+            programArgs "--username", "tmereadysrs"
+        }
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+tasks.named('jar') {
+    from(zipTree('libs/dreamix-profile-api.jar')) {
+        include 'ru/dreamix/**/*.class'
+    }
+}
