@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,20 +17,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download source snapshot
+      - name: Download source snapshot (private release asset)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -L -o src.tar.gz \
-            "https://github.com/ilya4575/deluxe-1.21.11-opt/releases/download/src-v1/srcrepo.tar.gz"
+          gh release download src-v1 \
+            --repo ilya4575/deluxe-1.21.11-opt \
+            --pattern 'srcrepo.tar.gz' \
+            --output src.tar.gz --clobber
           ls -la src.tar.gz
           tar -xzf src.tar.gz
-          # архив содержит папку ghrepo/ — переносим её содержимое в корень
           if [ -d ghrepo ]; then
             shopt -s dotglob
             mv ghrepo/* .
             rmdir ghrepo
           fi
+          echo "--- files ---"
           ls -la
-          echo "--- java files ---"
+          echo "--- java count ---"
           find src -name '*.java' | wc -l
           echo "--- Deluxe-Opt markers ---"
           grep -rl "Deluxe-Opt" src/main/java/client/ | wc -l
